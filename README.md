@@ -110,6 +110,12 @@ until these have been investigated and tested.
 
 ## Build
 
+### Registration Gate validator
+
+The `routeguard` package validates managed HTTP route arrays under a caller-supplied scope. The caller supplies generated ID-to-host bindings, reserved IDs, and checks for installed handler modules, upstream addresses and protocols, and TLS verification names. The package checks IDs throughout the tree and validates nested route and handler semantics before applying declarative restrictions.
+
+A trusted Go plugin can call `routeguard.RegisterHandler` during initialization. Its callback validates its entire supported schema without mutating the input, and can declare fields that contain nested HTTP route arrays. The registry applies the same scope and policy recursively to those arrays.
+
 ```sh
 xcaddy build --with github.com/avalitan/caddy-config-guard
 ```
