@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 )
 
 func requireSubroute(fields map[string]any, _ Scope) error {
@@ -38,27 +39,39 @@ func validateReverseProxy(fields map[string]any, scope Scope) error {
 		return err
 	}
 	upstreams, ok := fields["upstreams"].([]any)
-	if !ok || len(upstreams) == 0 || scope.AllowDial == nil {
+	if !ok || len(upstreams) == 0 {
 		return fmt.Errorf("reverse proxy requires authorized static upstreams")
 	}
-	seen := make(map[netip.AddrPort]bool)
+	seen := make(map[string]bool)
 	for _, raw := range upstreams {
 		upstream, ok := raw.(map[string]any)
 		if !ok || !onlyFields(upstream, "dial", "max_requests") {
 			return fmt.Errorf("unsupported upstream field")
 		}
 		dial, _ := upstream["dial"].(string)
-		address, err := netip.ParseAddrPort(dial)
-		if err != nil || address.Addr().Zone() != "" || address.Port() == 0 ||
-			address.Addr().IsUnspecified() || address.Addr().IsMulticast() || address.Addr().IsLinkLocalUnicast() ||
-			address.Addr().Unmap() == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
-			return fmt.Errorf("upstream must use a literal IP and port")
+		if path, unix := strings.CutPrefix(dial, "unix/"); unix {
+			transport := fields["transport"].(map[string]any)
+			_, hasTLS := transport["tls"]
+			if scope.Advanced || hasTLS || scope.AllowUnix == nil || !scope.AllowUnix(path) {
+				return fmt.Errorf("Unix socket is denied by destination policy")
+			}
+		} else {
+			address, err := netip.ParseAddrPort(dial)
+			if err != nil || address.Addr().Zone() != "" || address.Port() == 0 ||
+				address.Addr().IsUnspecified() || address.Addr().IsMulticast() || address.Addr().IsLinkLocalUnicast() ||
+				address.Addr().Unmap() == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+				return fmt.Errorf("upstream must use a literal IP and port")
+			}
+			address = netip.AddrPortFrom(address.Addr().Unmap(), address.Port())
+			if scope.AllowDial == nil || !scope.AllowDial(address) {
+				return fmt.Errorf("upstream is denied by destination policy")
+			}
+			dial = address.String()
 		}
-		address = netip.AddrPortFrom(address.Addr().Unmap(), address.Port())
-		if seen[address] || !scope.AllowDial(address) {
-			return fmt.Errorf("upstream is duplicate or denied by destination policy")
+		if seen[dial] {
+			return fmt.Errorf("duplicate upstream")
 		}
-		seen[address] = true
+		seen[dial] = true
 		if limit, present := upstream["max_requests"]; present && !integer(limit, 1, 10000) {
 			return fmt.Errorf("invalid upstream request limit")
 		}

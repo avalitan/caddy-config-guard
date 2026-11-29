@@ -25,6 +25,7 @@ type Scope struct {
 	AllowNestedID func(string) bool
 	HasHandler    func(string) bool
 	AllowDial     func(netip.AddrPort) bool
+	AllowUnix     func(string) bool
 	AllowProtocol func(string) bool
 	AllowTLSName  func(string) bool
 	Advanced      bool
